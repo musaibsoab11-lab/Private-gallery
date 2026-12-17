@@ -38,6 +38,7 @@ button:disabled{opacity:.5}
 hr{border:0;border-top:1px solid #354963;margin:22px 0}
 </style>
 </head>
+ <link rel="manifest" href="./manifest.json">
 <body>
 <header>
 <h1>Private Gallery</h1>
@@ -602,5 +603,15 @@ db.auth.onAuthStateChange((event,session)=>{
 
 start();
 </script>
+
+<script>
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js")
+      .catch(error => console.error("Service worker:", error));
+  });
+}
+</script>
+
 </body>
 </html>
