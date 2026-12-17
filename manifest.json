@@ -1,8 +1,9 @@
 
 {
-  "name": "Private Gallery",
-  "short_name": "Gallery",
-  "description": "Private shared photo and video gallery",
+  "id": "./",
+  "name": "Private Library",
+  "short_name": "Library",
+  "description": "Private photo and video sharing library",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -13,7 +14,8 @@
     {
       "src": "./icon.svg",
       "sizes": "any",
-      "type": "image/svg+xml"
+      "type": "image/svg+xml",
+      "purpose": "any"
     }
   ]
 }
