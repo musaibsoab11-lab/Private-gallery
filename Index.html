@@ -1,0 +1,606 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101827">
+<title>Private Gallery</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101827;color:#f4f7fb;font-family:Arial,sans-serif}
+header{padding:18px 5%;border-bottom:1px solid #2b3b52;display:flex;justify-content:space-between;align-items:center}
+h1{font-size:21px;margin:0}
+h2{font-size:19px}
+main{max-width:1100px;margin:25px auto;padding:0 16px}
+.panel{background:#192538;border:1px solid #2b3b52;border-radius:14px;padding:20px;margin-bottom:18px}
+input,textarea{width:100%;padding:12px;margin:7px 0 13px;border:1px solid #354963;border-radius:8px;background:#101b2b;color:white}
+textarea{min-height:110px}
+button{border:0;border-radius:8px;padding:11px 15px;background:#70a7ff;color:#081323;font-weight:bold;cursor:pointer;margin:4px}
+button.secondary{background:#34465f;color:white}
+button.danger{background:#713b45;color:white}
+button:disabled{opacity:.5}
+.hidden{display:none!important}
+.muted{color:#9aabc0}
+.tabs{display:flex;gap:7px;flex-wrap:wrap;margin:15px 0}
+.tabs button{background:#26364c;color:white}
+.tabs button.active{background:#70a7ff;color:#081323}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}
+.item{background:#101b2b;border:1px solid #2b3b52;border-radius:12px;overflow:hidden}
+.item img,.item video{width:100%;height:220px;object-fit:cover;background:#080e18;display:block}
+.item-info{padding:12px;overflow-wrap:anywhere}
+.item-info p{color:#9aabc0;font-size:13px}
+.member{padding:12px 0;border-bottom:1px solid #2b3b52;overflow-wrap:anywhere}
+#status{padding:12px;border-radius:8px;margin:12px 0;background:#26364c;display:none;overflow-wrap:anywhere}
+#status.error{background:#512d37}
+#status.success{background:#244b3c}
+hr{border:0;border-top:1px solid #354963;margin:22px 0}
+</style>
+</head>
+<body>
+<header>
+<h1>Private Gallery</h1>
+<button id="logoutBtn" class="secondary hidden">Log out</button>
+</header>
+
+<main>
+<div id="status"></div>
+
+<section id="authPanel" class="panel">
+<h2>Member Login</h2>
+<p class="muted">Only invited members can access this gallery.</p>
+<label>Email</label>
+<input id="loginEmail" type="email" autocomplete="username" placeholder="Your email">
+<label>Password</label>
+<input id="loginPassword" type="password" autocomplete="current-password" placeholder="Your password">
+<button id="loginBtn">Log in</button>
+</section>
+
+<section id="passwordPanel" class="panel hidden">
+<h2>Complete your invitation</h2>
+<p class="muted">Create your account password.</p>
+<input id="newPassword" type="password" autocomplete="new-password" placeholder="New password (minimum 8 characters)">
+<button id="setPasswordBtn">Set password</button>
+</section>
+
+<section id="appPanel" class="hidden">
+<div class="panel">
+<h2 id="welcome">Private Gallery</h2>
+<p class="muted">A shared space for members.</p>
+<div class="tabs">
+<button class="active" data-tab="gallery">Gallery</button>
+<button data-tab="upload">Upload</button>
+<button data-tab="directory">Members</button>
+<button id="adminTab" data-tab="admin" class="hidden">Admin</button>
+</div>
+</div>
+
+<section id="galleryTab" class="panel">
+<h2>Shared Gallery</h2>
+<button id="refreshBtn" class="secondary">Refresh</button>
+<div id="gallery" class="grid"></div>
+</section>
+
+<section id="uploadTab" class="panel hidden">
+<h2>Upload photos and videos</h2>
+<p class="muted">Maximum file size: 50 MB per file.</p>
+<input id="mediaFiles" type="file" accept="image/*,video/*" multiple>
+<input id="mediaTitle" type="text" maxlength="100" placeholder="Optional title">
+<button id="uploadBtn">Upload</button>
+</section>
+
+<section id="directoryTab" class="panel hidden">
+<h2>Member Directory</h2>
+<div id="directory"></div>
+</section>
+
+<section id="adminTabPanel" class="panel hidden">
+<h2>Administrator Dashboard</h2>
+<p class="muted">Enter one member per line: email, username</p>
+<textarea id="inviteList" placeholder="person1@example.com, Username1&#10;person2@example.com, Username2"></textarea>
+<button id="inviteBtn">Send invitations</button>
+<div id="inviteResults"></div>
+<hr>
+<h2>Member Accounts</h2>
+<button id="loadMembersBtn" class="secondary">Load member list</button>
+<div id="adminMembers"></div>
+</section>
+</section>
+</main>
+
+<script>
+const PROJECT_URL="https://imacpnfglsdkztrrxugk.supabase.co";
+const PUBLISHABLE_KEY="sb_publishable_9SacGpOC_L6nQxekl4oK3Q_r-3yEW1s";
+const BUCKET="private-media";
+
+const db=window.supabase.createClient(PROJECT_URL,PUBLISHABLE_KEY,{
+ auth:{
+  persistSession:true,
+  autoRefreshToken:true,
+  detectSessionInUrl:true
+ }
+});
+
+let currentUser=null;
+let currentProfile=null;
+let isAdmin=false;
+
+const $=id=>document.getElementById(id);
+
+function message(text,type=""){
+ const box=$("status");
+ box.textContent=text;
+ box.className=type;
+ box.style.display="block";
+ window.scrollTo({top:0,behavior:"smooth"});
+}
+
+function clearMessage(){
+ $("status").style.display="none";
+}
+
+function showTab(name){
+ const panels={
+  gallery:"galleryTab",
+  upload:"uploadTab",
+  directory:"directoryTab",
+  admin:"adminTabPanel"
+ };
+
+ for(const [tab,id] of Object.entries(panels)){
+  $(id).classList.toggle("hidden",tab!==name);
+ }
+
+ document.querySelectorAll("[data-tab]").forEach(button=>{
+  button.classList.toggle("active",button.dataset.tab===name);
+ });
+
+ if(name==="gallery")loadGallery();
+ if(name==="directory")loadDirectory();
+}
+
+document.querySelectorAll("[data-tab]").forEach(button=>{
+ button.addEventListener("click",()=>showTab(button.dataset.tab));
+});
+
+async function getProfile(user){
+ const {data,error}=await db.from("profiles")
+  .select("id,display_name,role")
+  .eq("id",user.id)
+  .single();
+
+ if(error)throw error;
+ return data;
+}
+
+async function enterApp(user){
+ currentUser=user;
+
+ try{
+  currentProfile=await getProfile(user);
+  isAdmin=currentProfile.role==="admin";
+
+  $("authPanel").classList.add("hidden");
+  $("passwordPanel").classList.add("hidden");
+  $("appPanel").classList.remove("hidden");
+  $("logoutBtn").classList.remove("hidden");
+  $("adminTab").classList.toggle("hidden",!isAdmin);
+
+  $("welcome").textContent="Welcome, "+
+   (currentProfile.display_name||"Member");
+
+  showTab("gallery");
+ }catch(error){
+  message("Could not load profile: "+error.message,"error");
+ }
+}
+
+async function login(){
+ clearMessage();
+ const email=$("loginEmail").value.trim();
+ const password=$("loginPassword").value;
+
+ if(!email||!password){
+  message("Enter your email and password.","error");
+  return;
+ }
+
+ $("loginBtn").disabled=true;
+ const {data,error}=await db.auth.signInWithPassword({email,password});
+ $("loginBtn").disabled=false;
+
+ if(error){
+  message(error.message,"error");
+  return;
+ }
+
+ await enterApp(data.user);
+}
+
+$("loginBtn").addEventListener("click",login);
+$("loginPassword").addEventListener("keydown",e=>{
+ if(e.key==="Enter")login();
+});
+
+async function setInvitedPassword(){
+ clearMessage();
+ const password=$("newPassword").value;
+
+ if(password.length<8){
+  message("Password must contain at least 8 characters.","error");
+  return;
+ }
+
+ $("setPasswordBtn").disabled=true;
+ const {data,error}=await db.auth.updateUser({password});
+ $("setPasswordBtn").disabled=false;
+
+ if(error){
+  message(error.message,"error");
+  return;
+ }
+
+ message("Password created successfully.","success");
+ await enterApp(data.user);
+}
+
+$("setPasswordBtn").addEventListener("click",setInvitedPassword);
+
+async function logout(){
+ await db.auth.signOut();
+ currentUser=null;
+ currentProfile=null;
+ isAdmin=false;
+
+ $("appPanel").classList.add("hidden");
+ $("passwordPanel").classList.add("hidden");
+ $("authPanel").classList.remove("hidden");
+ $("logoutBtn").classList.add("hidden");
+ clearMessage();
+}
+
+$("logoutBtn").addEventListener("click",logout);
+
+async function loadGallery(){
+ const gallery=$("gallery");
+ gallery.replaceChildren();
+
+ const {data,error}=await db.from("media")
+  .select("id,title,media_type,storage_path,uploader_id,created_at")
+  .order("created_at",{ascending:false});
+
+ if(error){
+  message("Gallery error: "+error.message,"error");
+  return;
+ }
+
+ if(!data||data.length===0){
+  gallery.textContent="No uploads yet.";
+  return;
+ }
+
+ const ids=[...new Set(data.map(item=>item.uploader_id))];
+ const {data:profiles,error:profileError}=await db
+  .from("member_directory")
+  .select("id,display_name")
+  .in("id",ids);
+
+ if(profileError){
+  message("Could not load uploader names: "+profileError.message,"error");
+  return;
+ }
+
+ const names=new Map((profiles||[]).map(p=>[p.id,p.display_name]));
+
+ for(const item of data){
+  const card=document.createElement("article");
+  card.className="item";
+
+  const {data:file,error:fileError}=await db.storage
+   .from(BUCKET)
+   .createSignedUrl(item.storage_path,3600);
+
+  if(fileError){
+   const unavailable=document.createElement("p");
+   unavailable.textContent="File unavailable";
+   unavailable.style.padding="15px";
+   card.append(unavailable);
+  }else{
+   const media=item.media_type==="video"
+    ?document.createElement("video")
+    :document.createElement("img");
+
+   media.src=file.signedUrl;
+
+   if(item.media_type==="video"){
+    media.controls=true;
+    media.preload="metadata";
+   }else{
+    media.alt=item.title||"Gallery image";
+    media.loading="lazy";
+   }
+
+   card.append(media);
+  }
+
+  const info=document.createElement("div");
+  info.className="item-info";
+
+  const title=document.createElement("strong");
+  title.textContent=item.title||"Untitled";
+
+  const uploader=document.createElement("p");
+  uploader.textContent="Uploaded by: "+(names.get(item.uploader_id)||"Member");
+
+  const date=document.createElement("p");
+  date.textContent=new Date(item.created_at).toLocaleString();
+
+  info.append(title,uploader,date);
+
+  if(item.uploader_id===currentUser.id||isAdmin){
+   const del=document.createElement("button");
+   del.className="danger";
+   del.textContent="Delete";
+   del.addEventListener("click",()=>deleteMedia(item));
+   info.append(del);
+  }
+
+  card.append(info);
+  gallery.append(card);
+ }
+}
+
+async function deleteMedia(item){
+ if(!confirm("Delete this upload permanently?"))return;
+
+ const {error:storageError}=await db.storage.from(BUCKET)
+  .remove([item.storage_path]);
+
+ if(storageError){
+  message("File deletion failed: "+storageError.message,"error");
+  return;
+ }
+
+ const {error}=await db.from("media").delete().eq("id",item.id);
+
+ if(error){
+  message("File removed, but gallery record deletion failed: "+error.message,"error");
+  return;
+ }
+
+ message("Upload deleted.","success");
+ loadGallery();
+}
+
+$("refreshBtn").addEventListener("click",loadGallery);
+
+async function uploadFiles(){
+ clearMessage();
+ const files=[...$("mediaFiles").files];
+ const title=$("mediaTitle").value.trim();
+
+ if(!files.length){
+  message("Choose at least one file.","error");
+  return;
+ }
+
+ $("uploadBtn").disabled=true;
+
+ for(const file of files){
+  if(file.size>50*1024*1024){
+   message(file.name+" is larger than 50 MB.","error");
+   $("uploadBtn").disabled=false;
+   return;
+  }
+
+  if(!file.type.startsWith("image/")&&!file.type.startsWith("video/")){
+   message("Unsupported file: "+file.name,"error");
+   $("uploadBtn").disabled=false;
+   return;
+  }
+
+  const safeName=file.name.replace(/[^a-zA-Z0-9._-]/g,"_");
+  const path=currentUser.id+"/"+crypto.randomUUID()+"-"+safeName;
+
+  const {error:uploadError}=await db.storage.from(BUCKET)
+   .upload(path,file,{upsert:false,contentType:file.type});
+
+  if(uploadError){
+   message("Upload failed: "+uploadError.message,"error");
+   $("uploadBtn").disabled=false;
+   return;
+  }
+
+  const {error:recordError}=await db.from("media").insert({
+   title:title||file.name,
+   media_type:file.type.startsWith("video/")?"video":"image",
+   storage_path:path,
+   uploader_id:currentUser.id
+  });
+
+  if(recordError){
+   await db.storage.from(BUCKET).remove([path]);
+   message("Could not save gallery record: "+recordError.message,"error");
+   $("uploadBtn").disabled=false;
+   return;
+  }
+ }
+
+ $("mediaFiles").value="";
+ $("mediaTitle").value="";
+ $("uploadBtn").disabled=false;
+
+ message("Upload completed.","success");
+ showTab("gallery");
+}
+
+$("uploadBtn").addEventListener("click",uploadFiles);
+
+async function loadDirectory(){
+ const area=$("directory");
+ area.replaceChildren();
+
+ const {data,error}=await db.from("member_directory")
+  .select("id,display_name")
+  .order("display_name");
+
+ if(error){
+  message("Member directory error: "+error.message,"error");
+  return;
+ }
+
+ if(!data||!data.length){
+  area.textContent="No members found.";
+  return;
+ }
+
+ for(const member of data){
+  const line=document.createElement("div");
+  line.className="member";
+  const name=document.createElement("strong");
+  name.textContent=member.display_name||"Member";
+  line.append(name);
+  area.append(line);
+ }
+}
+
+async function inviteMembers(){
+ clearMessage();
+ if(!isAdmin)return;
+
+ const lines=$("inviteList").value.split(/\r?\n/).filter(x=>x.trim());
+ const members=[];
+
+ for(const line of lines){
+  const parts=line.split(",");
+  if(parts.length<2){
+   message("Use this format: email@example.com, Username","error");
+   return;
+  }
+
+  members.push({
+   email:parts[0].trim(),
+   username:parts.slice(1).join(",").trim()
+  });
+ }
+
+ if(!members.length){
+  message("Enter at least one member.","error");
+  return;
+ }
+
+ $("inviteBtn").disabled=true;
+
+ const {data,error}=await db.functions.invoke("invite-members",{
+  body:{members}
+ });
+
+ $("inviteBtn").disabled=false;
+
+ if(error){
+  message("Invitation request failed: "+error.message,"error");
+  return;
+ }
+
+ const output=$("inviteResults");
+ output.replaceChildren();
+
+ for(const result of data?.results||[]){
+  const p=document.createElement("p");
+  p.textContent=result.email+": "+
+   (result.success?"Invitation sent":"Failed: "+result.error);
+  output.append(p);
+ }
+
+ message("Invitation results received. Check the results below.","success");
+}
+
+$("inviteBtn").addEventListener("click",inviteMembers);
+
+async function loadAdminMembers(){
+ if(!isAdmin)return;
+
+ clearMessage();
+ $("loadMembersBtn").disabled=true;
+
+ const {data,error}=await db.functions.invoke("list-members",{
+  body:{}
+ });
+
+ $("loadMembersBtn").disabled=false;
+
+ if(error){
+  message("Could not load members: "+error.message,"error");
+  return;
+ }
+
+ if(!data?.success){
+  message(data?.error||"Could not load members.","error");
+  return;
+ }
+
+ const area=$("adminMembers");
+ area.replaceChildren();
+
+ const count=document.createElement("p");
+ count.textContent="Total accounts: "+data.total;
+ area.append(count);
+
+ for(const member of data.members||[]){
+  const line=document.createElement("div");
+  line.className="member";
+
+  const name=document.createElement("strong");
+  name.textContent=member.username||"No username";
+
+  const email=document.createElement("p");
+  email.className="muted";
+  email.textContent=member.email||"No email";
+
+  const details=document.createElement("small");
+  details.textContent="Role: "+member.role+" | Status: "+member.status;
+
+  line.append(name,email,details);
+  area.append(line);
+ }
+}
+
+$("loadMembersBtn").addEventListener("click",loadAdminMembers);
+
+async function start(){
+ const params=new URLSearchParams(location.hash.slice(1));
+ const isInvite=params.get("type")==="invite";
+ const {data,error}=await db.auth.getSession();
+
+ if(error){
+  message(error.message,"error");
+  return;
+ }
+
+ if(isInvite&&data.session){
+  $("authPanel").classList.add("hidden");
+  $("passwordPanel").classList.remove("hidden");
+  return;
+ }
+
+ if(data.session?.user){
+  await enterApp(data.session.user);
+ }
+}
+
+db.auth.onAuthStateChange((event,session)=>{
+ if(event==="SIGNED_OUT"){
+  currentUser=null;
+  currentProfile=null;
+  isAdmin=false;
+  $("appPanel").classList.add("hidden");
+  $("logoutBtn").classList.add("hidden");
+  $("authPanel").classList.remove("hidden");
+ }
+});
+
+start();
+</script>
+</body>
+</html>
